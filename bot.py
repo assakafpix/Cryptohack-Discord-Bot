@@ -488,6 +488,13 @@ def create_challenge_embed(challenge_name: str, solvers: list[dict], category: s
 
 # ============= Slash Commands =============
 
+async def tracked_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+    """Suggest the CryptoHack users tracked in this server."""
+    current = current.lower()
+    names = [u["username"] for u in await db.get_tracked_users(interaction.guild_id) if current in u["username"]]
+    return [app_commands.Choice(name=n, value=n) for n in sorted(names)[:25]]
+
+
 @bot.tree.command(name="adduser", description="Add a CryptoHack user to track")
 @app_commands.describe(
     username="The CryptoHack username to track",
@@ -552,6 +559,7 @@ async def add_user(interaction: discord.Interaction, username: str, member: Opti
 
 
 @bot.tree.command(name="link", description="Link a tracked CryptoHack user to a Discord member")
+@app_commands.autocomplete(username=tracked_autocomplete)
 @app_commands.describe(
     username="A tracked CryptoHack username",
     member="Discord member to link (defaults to you)",
@@ -569,6 +577,7 @@ async def link(interaction: discord.Interaction, username: str, member: Optional
 
 
 @bot.tree.command(name="unlink", description="Remove the Discord link of a tracked CryptoHack user")
+@app_commands.autocomplete(username=tracked_autocomplete)
 @app_commands.describe(username="A tracked CryptoHack username")
 async def unlink(interaction: discord.Interaction, username: str):
     if await db.link_user(interaction.guild_id, username, None):
@@ -578,6 +587,7 @@ async def unlink(interaction: discord.Interaction, username: str):
 
 
 @bot.tree.command(name="removeuser", description="Remove a CryptoHack user from tracking")
+@app_commands.autocomplete(username=tracked_autocomplete)
 @app_commands.describe(username="The CryptoHack username to stop tracking")
 async def remove_user(interaction: discord.Interaction, username: str):
     """Remove a user from the tracking list."""
@@ -642,6 +652,7 @@ async def leaderboard(interaction: discord.Interaction):
 
 
 @bot.tree.command(name="profile", description="Show a CryptoHack user's profile")
+@app_commands.autocomplete(username=tracked_autocomplete)
 @app_commands.describe(username="The CryptoHack username to look up")
 async def profile(interaction: discord.Interaction, username: str):
     """Display a user's CryptoHack profile."""
