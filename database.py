@@ -3,6 +3,7 @@ Database module for CryptoHack Discord Bot.
 Uses SQLite with aiosqlite for async operations.
 """
 
+import json
 import aiosqlite
 from pathlib import Path
 from typing import Optional
@@ -62,7 +63,98 @@ async def init_db():
             )
         """)
 
+        # Last known level / best rank tier / completed categories per tracked user,
+        # to announce progress milestones. completed_categories is a JSON list, or
+        # NULL until the category totals have been known at least once.
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS user_progress (
+                guild_id INTEGER NOT NULL,
+                cryptohack_username TEXT NOT NULL,
+                level INTEGER,
+                best_rank_tier INTEGER,
+                completed_categories TEXT,
+                PRIMARY KEY (guild_id, cryptohack_username)
+            )
+        """)
+
         await db.commit()
+
+
+async def backup_db(dest: Path):
+    """Write a consistent copy of the database to dest (safe while the bot runs)."""
+    async with aiosqlite.connect(DATABASE_PATH) as src, aiosqlite.connect(dest) as dst:
+        await src.backup(dst)
+
+
+async def link_user(guild_id: int, username: str, discord_user_id: Optional[int]) -> bool:
+    """Link (or unlink with None) a tracked user to a Discord account. False if not tracked."""
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        cursor = await db.execute(
+            "UPDATE tracked_users SET discord_user_id = ? WHERE guild_id = ? AND cryptohack_username = ?",
+            (discord_user_id, guild_id, username.lower())
+        )
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+async def get_discord_user_id(guild_id: int, username: str) -> Optional[int]:
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        cursor = await db.execute(
+            "SELECT discord_user_id FROM tracked_users WHERE guild_id = ? AND cryptohack_username = ?",
+            (guild_id, username.lower())
+        )
+        row = await cursor.fetchone()
+        return row[0] if row else None
+
+
+async def get_progress(guild_id: int, username: str) -> Optional[dict]:
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        cursor = await db.execute(
+            "SELECT level, best_rank_tier, completed_categories FROM user_progress WHERE guild_id = ? AND cryptohack_username = ?",
+            (guild_id, username.lower())
+        )
+        row = await cursor.fetchone()
+        if not row:
+            return None
+        completed = None if row[2] is None else set(json.loads(row[2]))
+        return {"level": row[0], "best_rank_tier": row[1], "completed": completed}
+
+
+async def save_progress(guild_id: int, username: str, level: int, best_rank_tier: Optional[int], completed: Optional[set]):
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await db.execute(
+            """INSERT INTO user_progress (guild_id, cryptohack_username, level, best_rank_tier, completed_categories)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(guild_id, cryptohack_username) DO UPDATE SET
+                 level = excluded.level, best_rank_tier = excluded.best_rank_tier,
+                 completed_categories = excluded.completed_categories""",
+            (guild_id, username.lower(), level, best_rank_tier,
+             None if completed is None else json.dumps(sorted(completed)))
+        )
+        await db.commit()
+
+
+async def search_challenges(guild_id: int, term: str, limit: int = 25) -> list[str]:
+    """Challenge names solved in the guild containing term (case-insensitive), for autocomplete."""
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        cursor = await db.execute(
+            """SELECT DISTINCT challenge_name FROM solved_challenges
+               WHERE guild_id = ? AND challenge_name LIKE ? ORDER BY challenge_name LIMIT ?""",
+            (guild_id, f"%{term}%", limit)
+        )
+        return [row[0] for row in await cursor.fetchall()]
+
+
+async def get_challenge_info(guild_id: int, challenge_name: str) -> Optional[tuple[str, str, int]]:
+    """(exact name, category, points) of a challenge solved in the guild, matched case-insensitively."""
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        cursor = await db.execute(
+            """SELECT challenge_name, challenge_category, challenge_points FROM solved_challenges
+               WHERE guild_id = ? AND challenge_name = ? COLLATE NOCASE LIMIT 1""",
+            (guild_id, challenge_name)
+        )
+        row = await cursor.fetchone()
+        return tuple(row) if row else None
 
 
 async def add_user(guild_id: int, username: str, discord_user_id: Optional[int] = None) -> bool:
@@ -169,7 +261,7 @@ async def get_unannounced_solves(guild_id: int) -> list[dict]:
                       challenge_points, solved_date, first_blood
                FROM solved_challenges
                WHERE guild_id = ? AND announced = FALSE
-               ORDER BY solved_date DESC""",
+               ORDER BY id ASC""",
             (guild_id,)
         )
         rows = await cursor.fetchall()
@@ -201,7 +293,7 @@ async def get_challenge_solvers(guild_id: int, challenge_name: str) -> list[dict
                JOIN tracked_users tu ON sc.guild_id = tu.guild_id
                     AND sc.cryptohack_username = tu.cryptohack_username
                WHERE sc.guild_id = ? AND sc.challenge_name = ?
-               ORDER BY sc.solved_date ASC""",
+               ORDER BY sc.id ASC""",
             (guild_id, challenge_name)
         )
         rows = await cursor.fetchall()

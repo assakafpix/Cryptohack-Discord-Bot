@@ -37,6 +37,12 @@ CATEGORY_ICON_MAP = {
     "web": "web.png",
     "misc": "misc.png",
     "miscellaneous": "misc.png",
+    "lattices": "post-quantum.png",
+    "post-quantum": "post-quantum.png",
+    "isogenies": "isogenies.png",
+    "zkps": "zkp.png",
+    "zkp": "zkp.png",
+    "ctf archive": "ctf-archive.png",
 }
 
 # Colors
@@ -49,6 +55,10 @@ POINTS_COLOR = (180, 180, 180)
 CATEGORY_COLOR = (170, 170, 170)
 SUBTITLE_COLOR = (200, 200, 200)
 LOGO_TEXT_COLOR = (100, 100, 100)
+RARE_COLOR = (255, 196, 70)
+
+# Challenges solved by fewer players than this get their solve count highlighted
+RARE_THRESHOLD = 1000
 
 # Image dimensions
 IMAGE_WIDTH = 700
@@ -100,24 +110,26 @@ def _get_fallback_font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default()
 
 
+def category_icon_path(category: str) -> Path:
+    """Icon file for a category, general.png when the category is unknown."""
+    category_lower = (category or "").lower().strip()
+    filename = CATEGORY_ICON_MAP.get(category_lower)
+    if filename is None:
+        filename = next((f for k, f in CATEGORY_ICON_MAP.items() if k in category_lower), None)
+    if filename is None:
+        print(f"[icons] no icon for category {category!r}, using general.png")
+        filename = "general.png"
+    return CATEGORY_ICONS_DIR / filename
+
+
 def get_category_icon(category: str) -> Optional[Image.Image]:
     """Get the icon for a category."""
-    category_lower = category.lower()
-    for key, filename in CATEGORY_ICON_MAP.items():
-        if key in category_lower:
-            icon_path = CATEGORY_ICONS_DIR / filename
-            if icon_path.exists():
-                try:
-                    return Image.open(icon_path).convert("RGBA")
-                except Exception:
-                    pass
-    default_path = CATEGORY_ICONS_DIR / "general.png"
-    if default_path.exists():
-        try:
-            return Image.open(default_path).convert("RGBA")
-        except Exception:
-            pass
-    return None
+    icon_path = category_icon_path(category)
+    try:
+        return Image.open(icon_path).convert("RGBA")
+    except Exception as e:
+        print(f"[icons] failed to load {icon_path}: {e}")
+        return None
 
 
 async def fetch_avatar(avatar_url: str, session: aiohttp.ClientSession) -> Optional[Image.Image]:
@@ -126,10 +138,17 @@ async def fetch_avatar(avatar_url: str, session: aiohttp.ClientSession) -> Optio
         async with session.get(avatar_url) as response:
             if response.status == 200:
                 data = await response.read()
-                return Image.open(io.BytesIO(data))
-    except Exception:
-        pass
+                return Image.open(io.BytesIO(data)).convert("RGBA")
+    except Exception as e:
+        print(f"[image] avatar fetch failed ({avatar_url}): {e}")
     return None
+
+
+def format_solvers(total_solvers: int) -> str:
+    """'résolu par 12 345 joueurs', or a special line for a global first blood."""
+    if total_solvers == 1:
+        return "premier au monde !"
+    return f"résolu par {total_solvers:,} joueurs".replace(",", " ")
 
 
 def create_circle_mask(size: int) -> Image.Image:
@@ -178,9 +197,9 @@ async def generate_solve_image(
     if is_first_blood and FIRSTBLOOD_IMAGE_PATH.exists():
         try:
             fb_icon = Image.open(FIRSTBLOOD_IMAGE_PATH).convert("RGBA")
-            fb_icon = fb_icon.resize((45, 45), Image.Resampling.LANCZOS)
+            fb_icon = fb_icon.resize((42, 42), Image.Resampling.LANCZOS)
             title_width = draw.textlength(title_text, font=title_font)
-            img.paste(fb_icon, (int(MARGIN_X + title_width + 12), 8), fb_icon)
+            img.paste(fb_icon, (int(MARGIN_X + title_width + 8), 10), fb_icon)
         except Exception:
             pass
 
@@ -235,16 +254,24 @@ async def generate_solve_image(
     score_font = get_oswald_light_font(SCORE_SIZE)
     draw.text((text_x, text_y + 42), f"SCORE: {score}", font=score_font, fill=SCORE_COLOR)
 
-    # === CHALLENGE NAME - OSWALD MEDIUM ===
+    # === CHALLENGE NAME + POINTS - OSWALD ===
+    # Long names used to run off the right edge: shrink both until the line fits.
     challenge_y = 155
-    challenge_font = get_oswald_medium_font(CHALLENGE_SIZE)
     challenge_text = challenge_name.upper()
-    draw.text((MARGIN_X, challenge_y), challenge_text, font=challenge_font, fill=CHALLENGE_COLOR)
-
-    # === POINTS - OSWALD MEDIUM ===
-    points_font = get_oswald_light_font(POINTS_SIZE)
-    challenge_width = draw.textlength(challenge_text, font=challenge_font)
-    draw.text((MARGIN_X + challenge_width + 15, challenge_y + 4), f"{points} POINTS", font=points_font, fill=POINTS_COLOR)
+    points_text = f"{points} POINTS"
+    max_width = IMAGE_WIDTH - 2 * MARGIN_X
+    scale = 1.0
+    while True:
+        challenge_font = get_oswald_medium_font(int(CHALLENGE_SIZE * scale))
+        points_font = get_oswald_light_font(int(POINTS_SIZE * scale))
+        challenge_width = draw.textlength(challenge_text, font=challenge_font)
+        line_width = challenge_width + 15 + draw.textlength(points_text, font=points_font)
+        if line_width <= max_width or scale <= 0.5:
+            break
+        scale -= 0.05
+    offset_y = int((CHALLENGE_SIZE - CHALLENGE_SIZE * scale) / 2)
+    draw.text((MARGIN_X, challenge_y + offset_y), challenge_text, font=challenge_font, fill=CHALLENGE_COLOR)
+    draw.text((MARGIN_X + challenge_width + 15, challenge_y + offset_y + int(4 * scale)), points_text, font=points_font, fill=POINTS_COLOR)
 
     # === CATEGORY WITH ICON - OSWALD LIGHT ===
     category_y = challenge_y + 42
@@ -264,14 +291,23 @@ async def generate_solve_image(
     rank_y = category_y + 36
     rank_font = get_oswald_light_font(RANK_SIZE)
 
-    if is_first_blood:
+    if is_first_blood or server_rank <= 1:
         rank_text = "1er du serveur"
-    elif server_rank == 2:
-        rank_text = "2ème du serveur"
     else:
         rank_text = f"{server_rank}ème du serveur"
 
     draw.text((MARGIN_X, rank_y), rank_text, font=rank_font, fill=SUBTITLE_COLOR)
+
+    # === GLOBAL SOLVES (rarity) - after the server rank ===
+    if total_solvers and total_solvers > 0:
+        rank_width = draw.textlength(rank_text, font=rank_font)
+        rare = total_solvers < RARE_THRESHOLD
+        draw.text(
+            (MARGIN_X + rank_width + 12, rank_y),
+            "·  " + format_solvers(total_solvers),
+            font=rank_font,
+            fill=RARE_COLOR if rare else SCORE_COLOR,
+        )
 
     # Convert to bytes
     output = io.BytesIO()

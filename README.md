@@ -10,18 +10,24 @@ A Discord bot that tracks CryptoHack users and announces when they solve new cha
 - **Leaderboard**: Server ranking based on CryptoHack scores
 - **Challenge Lookup**: See who in your server solved specific challenges
 - **Profile Viewer**: Quick access to user stats
+- **Milestones**: Announces level ups, entering a global top (10 / 50 / 100 / 500 / 1000 / 5000 / 10000) and completed categories
+- **Rarity**: Each solve image shows how many players worldwide solved the challenge, highlighted below 1000
+- **Daily backups**: A copy of the database is written to `backups/` every day, the last 7 are kept
 
 ## Commands
 
 | Command | Description |
 |---------|-------------|
-| `/adduser <username>` | Add a CryptoHack user to track |
+| `/adduser <username> [member]` | Add a CryptoHack user to track, optionally linked to a Discord member |
+| `/link <username> [member]` | Link a tracked user to a Discord member (defaults to you): their avatar goes on the images and they are mentioned (no ping) |
+| `/unlink <username>` | Remove that link |
 | `/removeuser <username>` | Remove a user from tracking |
 | `/users` | List all tracked users |
 | `/leaderboard` | Show server leaderboard sorted by score |
 | `/profile <username>` | Display a user's CryptoHack profile |
-| `/challenge <name>` | See who solved a specific challenge |
+| `/challenge <name>` | See who solved a specific challenge (autocompletes names) |
 | `/setchannel <channel>` | Set channel for solve announcements |
+| `/test` | Preview a solve image (admins) |
 | `/refresh` | Manually check for new solves |
 
 ## Setup
@@ -42,6 +48,7 @@ A Discord bot that tracks CryptoHack users and announces when they solve new cha
 3. Select bot permissions:
    - Send Messages
    - Embed Links
+   - Attach Files (solve announcements are images)
    - Read Message History
    - Use Slash Commands
 4. Copy the generated URL and use it to invite the bot to your server
@@ -91,6 +98,29 @@ python bot.py
    - A channel named `#cryptohack`, or
    - The server's system channel
 4. **First Blood**: If you're the first in your server to solve a challenge, you get the 🩸 badge!
+
+## Running as a service
+
+On a Linux server, a systemd unit keeps the bot running and restarts it on failure:
+
+```ini
+[Unit]
+Description=CryptoHack Discord bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/cryptohack-bot
+ExecStart=/home/ubuntu/cryptohack-bot/.venv/bin/python -u bot.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Logs: `journalctl -u cryptohack-bot -f`. To update: `git pull && sudo systemctl restart cryptohack-bot`.
 
 ## File Structure
 

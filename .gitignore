@@ -5,6 +5,7 @@ venv/
 
 # Database
 *.db
+backups/
 
 # Python
 __pycache__/

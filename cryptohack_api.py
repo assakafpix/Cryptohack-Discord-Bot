@@ -3,6 +3,7 @@ CryptoHack API client module.
 Handles fetching user data and challenges from CryptoHack.
 """
 
+import re
 import aiohttp
 from typing import Optional
 from dataclasses import dataclass
@@ -141,3 +142,23 @@ async def search_user(term: str, session: Optional[aiohttp.ClientSession] = None
     finally:
         if close_session:
             await session.close()
+
+
+CHALLENGES_PAGE_URL = "https://cryptohack.org/challenges/"
+# Each category card on the challenges page: <h4>RSA</h4> ... <span class="cardComplete"> 0 / 29 </span>
+_CATEGORY_CARD_RE = re.compile(r'<h4>([^<]+)</h4>\s*<span class="cardComplete">[^/]*?/\s*(\d+)')
+
+
+async def fetch_category_totals(session: aiohttp.ClientSession) -> dict[str, int]:
+    """
+    Number of challenges per category, scraped from the public challenges page
+    (the API does not expose it). Category names match the API's. Empty dict on failure.
+    """
+    try:
+        async with session.get(CHALLENGES_PAGE_URL) as response:
+            if response.status != 200:
+                return {}
+            html = await response.text()
+    except Exception:
+        return {}
+    return {name.strip(): int(total) for name, total in _CATEGORY_CARD_RE.findall(html)}
