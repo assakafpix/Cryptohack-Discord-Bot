@@ -77,6 +77,43 @@ async def init_db():
             )
         """)
 
+        # The latest /leaderboard message of each channel, edited after every check.
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS live_leaderboards (
+                guild_id INTEGER NOT NULL,
+                channel_id INTEGER NOT NULL,
+                message_id INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, channel_id)
+            )
+        """)
+
+        await db.commit()
+
+
+async def set_live_leaderboard(guild_id: int, channel_id: int, message_id: int):
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await db.execute(
+            """INSERT INTO live_leaderboards (guild_id, channel_id, message_id) VALUES (?, ?, ?)
+               ON CONFLICT(guild_id, channel_id) DO UPDATE SET message_id = excluded.message_id""",
+            (guild_id, channel_id, message_id)
+        )
+        await db.commit()
+
+
+async def get_live_leaderboards(guild_id: int) -> list[tuple[int, int]]:
+    """(channel_id, message_id) of every live leaderboard in the guild."""
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        cursor = await db.execute(
+            "SELECT channel_id, message_id FROM live_leaderboards WHERE guild_id = ?", (guild_id,)
+        )
+        return [tuple(row) for row in await cursor.fetchall()]
+
+
+async def delete_live_leaderboard(guild_id: int, channel_id: int):
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await db.execute(
+            "DELETE FROM live_leaderboards WHERE guild_id = ? AND channel_id = ?", (guild_id, channel_id)
+        )
         await db.commit()
 
 

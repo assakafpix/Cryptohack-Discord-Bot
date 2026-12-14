@@ -110,6 +110,7 @@ class CryptoHackBot(commands.Bot):
                     await self.check_guild(guild_id)
                     channel = await self._get_announcement_channel(guild)
                     await self.announce_new_solves(guild, channel)
+                    await self.update_live_leaderboards(guild)
         except Exception:
             print("[loop] check_new_solves failed:")
             traceback.print_exc()
@@ -233,6 +234,43 @@ class CryptoHackBot(commands.Bot):
         await db.save_progress(guild_id, user.username, max(user.level, prev["level"] or 0), best_tier, completed)
         for kind, value in events:
             self.pending_events[guild_id].append({"kind": kind, "value": value, "user": user})
+
+    # ---------- leaderboard ----------
+
+    async def leaderboard_embed(self, guild: discord.Guild) -> discord.Embed:
+        """Leaderboard of the guild from cached data (fresh after each check)."""
+        users_data = []
+        for user_info in await db.get_tracked_users(guild.id):
+            try:
+                user = await self.get_ch_user(user_info["username"])
+            except CryptoHackAPIError:
+                continue
+            users_data.append((
+                user.username, user.score, user.rank, user.level,
+                len(user.solved_challenges), user_info["discord_user_id"],
+            ))
+        users_data.sort(key=lambda x: x[1], reverse=True)
+        embed = create_leaderboard_embed(users_data, guild.name)
+        embed.timestamp = discord.utils.utcnow()
+        embed.set_footer(text=f"CryptoHack · mis à jour toutes les {CHECK_INTERVAL} min", icon_url=FOOTER_ICON)
+        return embed
+
+    async def update_live_leaderboards(self, guild: discord.Guild):
+        """Edit the live /leaderboard message of each channel; forget the ones that are gone."""
+        live = await db.get_live_leaderboards(guild.id)
+        if not live:
+            return
+        embed = await self.leaderboard_embed(guild)
+        for channel_id, message_id in live:
+            try:
+                channel = guild.get_channel_or_thread(channel_id) or await self.fetch_channel(channel_id)
+                await channel.get_partial_message(message_id).edit(embed=embed, allowed_mentions=NO_PINGS)
+            except (discord.NotFound, discord.Forbidden) as e:
+                # Message deleted, or channel no longer reachable: stop updating it.
+                print(f"[leaderboard] stop updating {message_id} in {channel_id}: {e}")
+                await db.delete_live_leaderboard(guild.id, channel_id)
+            except discord.HTTPException as e:
+                print(f"[leaderboard] update of {message_id} failed, retrying next cycle: {e}")
 
     # ---------- announcements ----------
 
@@ -448,7 +486,8 @@ def create_leaderboard_embed(users_data: list[tuple], guild_name: str) -> discor
 
     for i, (username, score, rank, level, solved_count, discord_user_id) in enumerate(users_data):
         medal = medals[i] if i < 3 else f"**{i + 1}.**"
-        leaderboard_text += f"{medal} {who(username, discord_user_id)} - {score} pts (#{rank}, Lvl {level}, {solved_count} solved)\n"
+        rank_text = f"#{rank}" if rank else "unranked"
+        leaderboard_text += f"{medal} {who(username, discord_user_id)} - {score} pts ({rank_text}, Lvl {level}, {solved_count} solved)\n"
 
     embed.description = leaderboard_text
     embed.set_footer(text="CryptoHack", icon_url=FOOTER_ICON)
@@ -556,6 +595,7 @@ async def add_user(interaction: discord.Interaction, username: str, member: Opti
         )
     else:
         await interaction.followup.send(f"ℹ️ User `{user.username}` is already being tracked.", ephemeral=True)
+    await bot.update_live_leaderboards(interaction.guild)
 
 
 @bot.tree.command(name="link", description="Link a tracked CryptoHack user to a Discord member")
@@ -570,6 +610,7 @@ async def link(interaction: discord.Interaction, username: str, member: Optional
         await interaction.response.send_message(
             f"🔗 `{username}` is now linked to {member.mention}.", allowed_mentions=NO_PINGS
         )
+        await bot.update_live_leaderboards(interaction.guild)
     else:
         await interaction.response.send_message(
             f"❌ `{username}` is not tracked here. Use `/adduser` first.", ephemeral=True
@@ -582,6 +623,7 @@ async def link(interaction: discord.Interaction, username: str, member: Optional
 async def unlink(interaction: discord.Interaction, username: str):
     if await db.link_user(interaction.guild_id, username, None):
         await interaction.response.send_message(f"✅ `{username}` is no longer linked.")
+        await bot.update_live_leaderboards(interaction.guild)
     else:
         await interaction.response.send_message(f"❌ `{username}` is not tracked here.", ephemeral=True)
 
@@ -595,6 +637,7 @@ async def remove_user(interaction: discord.Interaction, username: str):
 
     if removed:
         await interaction.response.send_message(f"✅ Stopped tracking `{username}`.")
+        await bot.update_live_leaderboards(interaction.guild)
     else:
         await interaction.response.send_message(
             f"❌ User `{username}` is not being tracked.",
@@ -623,9 +666,9 @@ async def list_users(interaction: discord.Interaction):
     await interaction.followup.send(embed=embed)
 
 
-@bot.tree.command(name="leaderboard", description="Show the server's CryptoHack leaderboard")
+@bot.tree.command(name="leaderboard", description="Post the server's CryptoHack leaderboard, kept up to date automatically")
 async def leaderboard(interaction: discord.Interaction):
-    """Display the server leaderboard (from the data the background check already fetched)."""
+    """Display the server leaderboard; the latest one of each channel updates itself."""
     await interaction.response.defer()
 
     tracked = await db.get_tracked_users(interaction.guild_id)
@@ -634,21 +677,11 @@ async def leaderboard(interaction: discord.Interaction):
         await interaction.followup.send("No users are being tracked. Use `/adduser` to add someone!")
         return
 
-    users_data = []
-    for user_info in tracked:
-        try:
-            user = await bot.get_ch_user(user_info["username"])
-        except CryptoHackAPIError:
-            continue
-        users_data.append((
-            user.username, user.score, user.rank, user.level,
-            len(user.solved_challenges), user_info["discord_user_id"],
-        ))
-
-    users_data.sort(key=lambda x: x[1], reverse=True)
-
-    embed = create_leaderboard_embed(users_data, interaction.guild.name)
-    await interaction.followup.send(embed=embed)
+    message = await interaction.followup.send(
+        embed=await bot.leaderboard_embed(interaction.guild), wait=True, allowed_mentions=NO_PINGS
+    )
+    # This message becomes the channel's live leaderboard, edited after every check.
+    await db.set_live_leaderboard(interaction.guild_id, interaction.channel_id, message.id)
 
 
 @bot.tree.command(name="profile", description="Show a CryptoHack user's profile")
@@ -748,6 +781,7 @@ async def refresh(interaction: discord.Interaction):
 
     async with bot.check_lock:
         await bot.check_guild(interaction.guild_id)
+        await bot.update_live_leaderboards(interaction.guild)
         pending = await db.get_unannounced_solves(interaction.guild_id)
         if not pending and not bot.pending_events.get(interaction.guild_id):
             await interaction.followup.send("No new solves found.")

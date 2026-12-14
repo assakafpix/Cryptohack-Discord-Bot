@@ -23,7 +23,7 @@ A Discord bot that tracks CryptoHack users and announces when they solve new cha
 | `/unlink <username>` | Remove that link |
 | `/removeuser <username>` | Remove a user from tracking |
 | `/users` | List all tracked users |
-| `/leaderboard` | Show server leaderboard sorted by score |
+| `/leaderboard` | Post the server leaderboard; the latest one of each channel updates itself after every check (pin it, delete it to stop) |
 | `/profile <username>` | Display a user's CryptoHack profile |
 | `/challenge <name>` | See who solved a specific challenge (autocompletes names) |
 | `/setchannel <channel>` | Set channel for solve announcements |
