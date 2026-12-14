@@ -37,7 +37,7 @@ CATEGORY_TOTALS_TTL = 12 * 3600
 BACKUP_DIR = Path(__file__).parent / "backups"
 BACKUPS_KEPT = 7
 
-FOOTER_ICON = "https://cryptohack.org/static/img/favicon.ico"
+FOOTER_ICON = "https://cryptohack.org/static/favicon/favicon-96x96.png"
 NO_PINGS = discord.AllowedMentions.none()
 
 # Bot setup with required intents
